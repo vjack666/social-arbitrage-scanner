@@ -7,26 +7,31 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from zoneinfo import ZoneInfo
 
 from .engine import assessment, connect, load, make_snapshot, reserve_sec, save
 from .records import canonical, day, today_utc, utc
-from .sources import SourceError, fetch_sec, manual_rows, sec_documents
+from .sources import SourceError, fetch_alpha_vantage, fetch_sec, manual_rows, sec_documents
 
 
 def collect(db, args):
-    cutoff = utc(args.cutoff)
-    cutoff_date = datetime.fromisoformat(args.cutoff).date().isoformat()
     start = day(args.start)
-    if start > cutoff_date or cutoff > today_utc():
-        raise ValueError("The window must be ordered and cannot end in the future")
+    live_cutoff = args.cutoff.lower() == "now"
+    cutoff = cutoff_date = None
+    if not live_cutoff:
+        cutoff = utc(args.cutoff)
+        cutoff_date = datetime.fromisoformat(args.cutoff).date().isoformat()
+        if start > cutoff_date or cutoff > today_utc():
+            raise ValueError("The window must be ordered and cannot end in the future")
     if args.baseline:
         baseline = load(db, args.baseline)
-        if baseline["cutoff"] > cutoff or baseline["start"] != start:
+        if baseline["start"] != start or (cutoff and baseline["cutoff"] > cutoff):
             raise ValueError("Baseline must share the start and precede the cutoff")
     coverage = {
         "sec": {"status": "disabled", "detail": "No EDGAR submissions import selected."},
         "documents_manual": {"status": "missing", "detail": "No document input supplied."},
         "market_manual": {"status": "missing", "detail": "No authorized market input supplied."},
+        "alpha_vantage": {"status": "disabled", "detail": "No Alpha Vantage import selected."},
     }
     records = []
     if args.input:
@@ -57,8 +62,32 @@ def collect(db, args):
             coverage["sec"] = {"status": "error", "detail": str(error)}
         except (OSError, ValueError, KeyError, TypeError):
             coverage["sec"] = {"status": "error", "detail": "EDGAR data could not be read or validated."}
+    if args.alpha_vantage:
+        try:
+            rows, _ = fetch_alpha_vantage(args.alpha_key_file)
+            records.extend(rows)
+            sessions = sorted(row["session"] for row in rows)
+            coverage["alpha_vantage"] = {
+                "status": "ok",
+                "detail": f"{len(rows)} compact daily MDLN bars fetched; provider range {sessions[0]} to {sessions[-1]}.",
+            }
+        except SourceError as error:
+            coverage["alpha_vantage"] = {"status": "error", "detail": str(error)}
+        except (OSError, ValueError, KeyError, TypeError):
+            coverage["alpha_vantage"] = {
+                "status": "error", "detail": "Alpha Vantage data could not be read or validated."
+            }
+    if live_cutoff:
+        cutoff = today_utc()
+        cutoff_date = datetime.fromisoformat(cutoff.replace("Z", "+00:00")).astimezone(
+            ZoneInfo("America/Guayaquil")
+        ).date().isoformat()
+        if start > cutoff_date:
+            raise ValueError("The window must be ordered and cannot end in the future")
+        if args.baseline and baseline["cutoff"] > cutoff:
+            raise ValueError("Baseline must share the start and precede the cutoff")
     snapshot = make_snapshot(records, coverage, start, cutoff, cutoff_date, today_utc(), args.baseline)
-    for channel in ("market_manual", "documents_manual"):
+    for channel in ("market_manual", "documents_manual", "alpha_vantage"):
         if coverage[channel]["status"] == "ok" and not any(
             row["channel"] == channel for bucket in ("on_time", "retrospective") for row in snapshot[bucket]
         ):
@@ -147,6 +176,8 @@ def arguments():
     collection.add_argument("--sec", action="store_true")
     collection.add_argument("--sec-json", type=Path)
     collect_parser.add_argument("--sec-retrieved-at")
+    collect_parser.add_argument("--alpha-vantage", action="store_true")
+    collect_parser.add_argument("--alpha-key-file", type=Path, default=Path(".scanner/alpha-vantage.dpapi"))
     for command in ("compare", "report"):
         display = commands.add_parser(command)
         display.add_argument("--snapshot", required=True)

@@ -36,4 +36,4 @@ Requirements → design → owner approval → data/licensing review → prototy
 NVIDIA is a candidate case study, not a pre-decided bullish or bearish thesis. Any retrospective test must reconstruct what was knowable at each historical timestamp and exclude future information.
 
 ## Current deliverable
-The pilot supports manual documents and price/volume inputs, an optional EDGAR metadata adapter, persistent snapshots and reproducible comparison reports. It runs on demand, locally, without an order connector or deployment. The live-source verification status and coverage limits are recorded in the pilot guide.
+The pilot supports manual documents and price/volume inputs, optional EDGAR metadata and Alpha Vantage daily adapters, persistent local snapshots and reproducible comparison reports. The Alpha Vantage key remains encrypted for the current Windows account. It runs on demand, locally, without an order connector, trading or deployment. The live-source verification status, license limits and coverage limits are recorded in the pilot guide.

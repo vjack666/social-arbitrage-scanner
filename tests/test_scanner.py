@@ -5,12 +5,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 
 from scanner.engine import differences, disagreements, make_snapshot, market_metrics
 from scanner.records import bar, document, utc
-from scanner.sources import SEC_URL, SourceError, fetch_sec, sec_documents
+from scanner.sources import ALPHA_PUBLIC_URL, SEC_URL, SourceError, fetch_alpha_vantage, fetch_sec, sec_documents
 
 
 RETRIEVED = "2026-11-21T00:00:00-05:00"
@@ -27,6 +27,19 @@ EDGAR_EXCERPT = {
         "filingDate": ["2026-11-18"], "reportDate": ["2026-11-16"],
         "acceptanceDateTime": ["2026-11-18T21:34:17Z"],
     }},
+}
+ALPHA_EXCERPT = {
+    "Meta Data": {"2. Symbol": "MDLN"},
+    "Time Series (Daily)": {
+        "2026-11-20": {
+            "1. open": "37.9900", "2. high": "38.0100", "3. low": "36.8500",
+            "4. close": "37.0400", "5. volume": "9330912",
+        },
+        "2026-11-19": {
+            "1. open": "38.2500", "2. high": "38.6000", "3. low": "37.5000",
+            "4. close": "37.8400", "5. volume": "10343961",
+        },
+    },
 }
 AGREEMENT = {
     "id": f"sec:{ACCESSION}", "publisher": "SEC EDGAR", "url": SEC_LINK,
@@ -54,6 +67,39 @@ THURSDAY_BAR = {
 
 
 class ScannerTests(unittest.TestCase):
+    def test_alpha_vantage_validates_and_normalizes_compact_daily_series(self):
+        response = MagicMock()
+        response.headers.get_content_type.return_value = "application/json"
+        response.read.return_value = json.dumps(ALPHA_EXCERPT).encode()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        opener = Mock()
+        opener.open.return_value = response
+        rows, retrieved = fetch_alpha_vantage(
+            Path("ignored.dpapi"), opener=opener, decrypt=lambda _: "TESTSECRET123"
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]["session"], "2026-11-20")
+        self.assertEqual(rows[-1]["channel"], "alpha_vantage")
+        self.assertEqual(rows[-1]["event_at"], "2026-11-20T21:00:00.000000Z")
+        self.assertEqual(rows[-1]["available_at"], retrieved)
+        self.assertEqual(rows[-1]["url"], ALPHA_PUBLIC_URL)
+        self.assertNotIn("TESTSECRET123", json.dumps(rows))
+        request = opener.open.call_args.args[0]
+        self.assertIn("apikey=TESTSECRET123", request.full_url)
+
+    def test_alpha_vantage_safe_error_does_not_echo_secret(self):
+        response = MagicMock()
+        response.headers.get_content_type.return_value = "application/json"
+        response.read.return_value = json.dumps({"Information": "limit"}).encode()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        opener = Mock()
+        opener.open.return_value = response
+        with self.assertRaises(SourceError) as caught:
+            fetch_alpha_vantage(Path("ignored.dpapi"), opener=opener, decrypt=lambda _: "TESTSECRET123")
+        self.assertNotIn("TESTSECRET123", str(caught.exception))
+
     def test_sec_parser_preserves_accession_and_time(self):
         rows, overlap = sec_documents(EDGAR_EXCERPT, RETRIEVED, START)
         self.assertFalse(overlap)

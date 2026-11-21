@@ -113,7 +113,7 @@ def positive_decimal(raw):
     return format(value.normalize(), "f")
 
 
-def bar(row, retrieved_at):
+def bar(row, retrieved_at, channel="market_manual"):
     common = source_fields(row, retrieved_at)
     session = day(row["session"])
     if not common["event_at"] or datetime.fromisoformat(row["event_at"]).date().isoformat() != session:
@@ -140,7 +140,7 @@ def bar(row, retrieved_at):
     if volume is not None and (type(volume) is not int or volume < 0):
         raise ValueError("Volume must be a nonnegative integer in shares")
     return {
-        **common, **prices, "kind": "bar", "channel": "market_manual",
+        **common, **prices, "kind": "bar", "channel": channel,
         "id": canonical([provider, session, currency, adjustment]), "origin": provider,
         "provider": provider, "session": session, "timezone": "America/New_York",
         "currency": currency, "adjustment": adjustment, "volume": volume,
